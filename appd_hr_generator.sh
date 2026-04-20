@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+
+# filename          : appd_backend_healthrule_creator.sh
+# description       : A script that creates AppDynamics health rules for backends via the AppD API.
+# author            : Alexander Agbidinoukoun
+# email             : [aagbidin@cisco.com](mailto:aagbidin@cisco.com)
+# date              : 2026/04/14
+# version           : 0.1
+# usage             : ./Usage: appd_backend_healthrule_creator.sh [-h] [-v] -c config_file
+# notes             :
+#   0.1: first release
+#
+#==============================================================================
+
+set -Euo pipefail
+
+#
+# Prerequisites
+#
+
+if ! command -v jq >/dev/null; then
+  echo "Please install jq to use this tool (sudo yum install -y jq)" >&2
+  exit 1
+fi
+
+#
+# Global Variables
+#
+PREV_IFS=$IFS
+MY_IFS='|'
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd -P)
+log_file=$(echo ${BASH_SOURCE[0]} | sed 's/sh$/log/')
+timestamp=$(date +%Y%m%d%H%M%S)
+
+appd_oauth_token=''
+appd_cookie_path=.appd_cookie
+x_csrf_token=''
+
+config=''
+appd_url=''
+appd_account=''
+appd_api_user=''
+appd_api_password=''
+appd_api_secret=''
+appd_proxy=''
+application_name=''
+template_file=''
+backend_regex=''
+backend_placeholder='__BACKEND_NAME__'
+replace_existing='false'
+dry_run='false'
+app_id=''
+
+tmp_dir=$(mktemp -d)
+
+#
+# Template Functions
+#
+
+usage() {
+  cat << EOF
+Usage: $(basename "${BASH_SOURCE[0]}") [-h] [-v] -c config_file
+
+Create AppDynamics health rules from a JSON template.
+
+Available options:
+
+-h, --help        Print this help and exit
+-v, --verbose     Print script debug info
+-c, --config      Path to config file
+
+Config file parameters:
+appd_url
+appd_account
+appd_api_user
+appd_api_password   or appd_api_secret
+application_name
+template_file
+backend_regex
+backend_placeholder   (optional, default: __BACKEND_NAME__)
+replace_existing      (optional, default: false)
+dry_run               (optional, default: false)
+appd_proxy            (optional)
+
+EOF
+  exit
+}
+
+setup_colors() {
+  if [ -t 2 ] && [ -z "${NO_COLOR-}" ] && [ "${TERM-}" != "dumb" ]; then
+    NOFORMAT='\033[0m' RED='\033[0;31m' GREEN='\033[0;32m' ORANGE='\033[0;33m' BLUE='\033[0;34m' PURPLE='\033[0;35m' CYAN='\033[0;36m' YELLOW='\033[0;33m'
+  else
+    NOFORMAT='' RED='' GREEN='' ORANGE='' BLUE='' PURPLE='' CYAN='' YELLOW=''
+  fi
+}
+
+log() {
+  echo >&2 -e "${1-}" >> ${log_file}
+}
+
+msg() {
+  echo >&2 -e "${1-}"
+}
+
+die() {
+  local msg=$1
+  local code=${2-1}
+  local date=$(date '+%Y-%m-%d %H:%M:%S')
+  msg "${date}: ${RED}ERROR:${NOFORMAT} $msg"
+  log "${date}: ERROR: $msg"
+  exit $code
+}
+
+warn() {
+  local msg=$1
+  local date=$(date '+%Y-%m-%d %H:%M:%S')
+  msg "${date}: ${YELLOW}WARN:${NOFORMAT} $msg"
+  log "${date}: WARN: $msg"
+}
+
+info() {
+  local msg=$1
+  local date=$(date '+%Y-%m-%d %H:%M:%S')
+  msg "${date}: ${GREEN}INFO:${NOFORMAT} $msg"
+  log "${date}: INFO: $msg"
+}
+
+debug() {
+  local msg=$1
+  local date=$(date '+%Y-%m-%d %H:%M:%S')
+  msg "${date}: ${PURPLE}DEBUG:${NOFORMAT} $msg"
+  log "${date}: DEBUG: $msg"
+}
+
+parse_params() {
+  while :; do
+    case "${1-}" in
+    -h | --help) usage ;;
+    -v | --verbose) set -x ;;
+    --no-color) NO_COLOR=1 ;;
+    -c | --config)
+      config="${2-}"
+      shift
+      ;;
+    -?*) die "Unknown option: $1" ;;
+    *) break ;;
+    esac
+    shift
+  done
+
+  args=("$@")
+
+  [ -z "${config-}" ] && warn "Missing required parameter: config" && usage
+  return 0
+}
+
+setup_colors
+parse_params "$@"
+
+#
+# Utility Functions
+#
+
+my_curl() {
+  auth=$1; shift
+
+  x_csrf_header=''
+  [ ! -z "${x_csrf_token-}" ] && x_csrf_header="-H X-CSRF-TOKEN:$x_csrf_token"
+
+  if [ "$auth" == "true" -a ! -z "${appd_oauth_token-}" ]; then
+    curl -s -H "Authorization:Bearer $appd_oauth_token" ${appd_proxy} "$@"
+  elif [ "$auth" == "true" -a ! -z "${appd_api_password-}" ]; then
+    curl -s -u "${appd_api_user}@${appd_account}:${appd_api_password}" ${appd_proxy} --cookie $appd_cookie_path $x_csrf_header "$@"
+  elif [ "$auth" == "true" -a ! -z "${appd_api_secret-}" ]; then
+    curl -s -u "${appd_api_user}@${appd_account}:${appd_api_secret}" ${appd_proxy} "$@"
+  else
+    curl -s "$@"
+  fi
+}
+
+get_appd_oauth_token() {
+  response=$(my_curl true -X POST -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials&client_id=${appd_api_user}@${appd_account}&client_secret=${appd_api_secret}" \
+  ${appd_url}/controller/api/oauth/access_token)
+
+  [ -z "$(echo $response | grep "access_token\":")" ] && die "Could not retrieve oauth token: $response"
+  echo -n $response | sed 's/[[:blank:]]//g' | sed -E 's/^.*"access_token":"([^"]*)".*$/\1/'
+}
+
+get_appd_cookie() {
+  my_curl true --cookie-jar $appd_cookie_path ${appd_url}/controller/auth?action=login
+  x_csrf_token="$(grep X-CSRF-TOKEN $appd_cookie_path | sed 's/^.*X-CSRF-TOKEN[[:blank:]]*\(.*\)$/\1/')"
+  [ -z "$x_csrf_token" ] && warn "Could not retrieve AppDynamics login cookie"
+}
+
+url_encode() {
+  jq -rn --arg v "$1" '$v|@uri'
+}
+
+sanitize_name() {
+  echo "$1" | sed 's/[^A-Za-z0-9._-]/_/g'
+}
+
+render_template() {
+  local backend_name="$1"
+  local out_file="$2"
+
+  cp "$template_file" "$out_file"
+  #sed -i "s|\"name\":\(.*\)${backend_placeholder}\(.*\)|\"name\":\1$(sanitize_name "$backend_name")\2|" "$out_file"
+  sed -i  "s|${backend_placeholder}|${backend_name}|g" "$out_file"
+}
+
+get_application_id() {
+  url="${appd_url}/controller/rest/applications?output=json"
+  response=$(my_curl true "$url")
+  app_id=$(jq -r --arg app "$application_name" '.[] | select(.name==$app) | .id' <<<"$response" | head -n 1)
+  [ -z "$app_id" ] && die "Application not found: $application_name"
+  info "Resolved application id: $app_id"
+}
+
+get_backends() {
+  url="${appd_url}/controller/rest/applications/${app_id}/backends?output=json"
+  response=$(my_curl true "$url")
+  [ -z "$response" ] && die "Could not retrieve backends for application id $app_id"
+  echo "$response"
+}
+
+list_health_rules() {
+  url="${appd_url}/controller/alerting/rest/v1/applications/${app_id}/health-rules"
+  my_curl true "$url"
+}
+
+find_existing_health_rule_id() {
+  local rule_name="$1"
+  response=$(list_health_rules)
+  echo "$response" | jq -r --arg n "$rule_name" '.[] | select((.name // "") == $n) | .id' | head -n 1
+}
+
+delete_health_rule() {
+  local rule_id="$1"
+  url="${appd_url}/controller/alerting/rest/v1/applications/${app_id}/health-rules/$rule_id"
+  response=$(my_curl true -X DELETE "$url")
+  info "Deleted existing health rule id=$rule_id"
+  debug "$response"
+}
+
+create_health_rule() {
+  local payload_file="$1"
+  local rule_name="$2"
+
+  url="${appd_url}/controller/alerting/rest/v1/applications/${app_id}/health-rules"
+  response=$(my_curl true -X POST -H "Content-Type: application/json" --data @"$payload_file" "$url")
+  [ -z "$(echo $response | grep "id\":")" ] && die "Failed to create health rule: $response"
+  rule_id=$(echo $response | sed 's/[[:blank:]]//g' | sed -E 's/^.*"id":([0-9]+).*$/\1/')
+  info "Created health rule: $rule_name (id=$rule_id)"
+
+}
+
+trap cleanup SIGINT SIGTERM EXIT
+cleanup() {
+  trap - SIGINT SIGTERM EXIT
+  [ -f "$appd_cookie_path" ] && rm -f "$appd_cookie_path"
+  #[ -d "$tmp_dir" ] && rm -rf "$tmp_dir"
+}
+
+init() {
+  [ ! -r $config ] && die "$config is not readable"
+  . $config
+
+  [ -z "${appd_url-}" ] && die "Missing required config entry: appd_url"
+  [ -z "${appd_account-}" ] && die "Missing required config entry: appd_account"
+  [ -z "${appd_api_user-}" ] && die "Missing required config entry: appd_api_user"
+  [ -z "${appd_api_password-}" ] && [ -z "${appd_api_secret-}" ] && die "Missing required config entry: appd_api_password or appd_api_secret"
+  [ -z "${application_name-}" ] && die "Missing required config entry: application_name"
+  [ -z "${template_file-}" ] && die "Missing required config entry: template_file"
+  [ -z "${backend_regex-}" ] && die "Missing required config entry: backend_regex"
+
+  [ -z "${backend_placeholder-}" ] && backend_placeholder="__BACKEND_NAME__"
+  [ -z "${replace_existing-}" ] && replace_existing="false"
+  [ -z "${dry_run-}" ] && dry_run="false"
+
+  [ ! -z "${appd_proxy-}" ] && appd_proxy="--proxy ${appd_proxy}"
+
+  info "Running AppDynamics Backend Health Rule Creator"
+  info "Using AppDynamics URL: ${appd_url}"
+  info "Using application name: ${application_name}"
+  info "Using backend regex: ${backend_regex}"
+  info "Using template file: ${template_file}"
+  info "Using placeholder: ${backend_placeholder}"
+  info "Replace existing: ${replace_existing}"
+  info "Dry run: ${dry_run}"
+
+  if [ ! -z "${appd_api_secret-}" ]; then
+    info "Retrieving AppDynamics oauth token at ${appd_url}"
+    appd_oauth_token=$(get_appd_oauth_token)
+  else
+    info "Retrieving AppDynamics login cookie at ${appd_url}"
+    get_appd_cookie
+  fi
+
+  return 0
+}
+
+#
+# Main
+#
+
+init
+get_application_id
+
+backends_json="$tmp_dir/backends.json"
+get_backends > "$backends_json"
+
+backend_names=$(jq -r --arg re "$backend_regex" '.[] | select(.name | test($re)) | .name' "$backends_json")
+
+if [ -z "$backend_names" ]; then
+  warn "No backends matched regex: $backend_regex"
+  exit 0
+fi
+
+while IFS= read -r backend_name; do
+  [ -z "$backend_name" ] && continue
+
+  rule_payload="$tmp_dir/$(sanitize_name "$backend_name").json"
+  render_template "$backend_name" "$rule_payload"
+
+  rule_name=$(jq -r '.name // empty' "$rule_payload")
+  [ -z "$rule_name" ] && die "Template must contain a health rule name"
+
+  info "Processing backend: $backend_name"
+
+  if [ "$dry_run" = "true" ]; then
+    info "[DRY-RUN] Would create health rule for backend: $backend_name"
+    debug "$(cat "$rule_payload")"
+    continue
+  fi
+
+  if [ "$replace_existing" = "true" ]; then
+    existing_id=$(find_existing_health_rule_id "$rule_name")
+    if [ ! -z "$existing_id" ]; then
+      info "Health rule already exists, deleting first: $rule_name ($existing_id)"
+      delete_health_rule "$existing_id"
+    fi
+  fi
+
+  create_health_rule "$rule_payload" "$rule_name"
+
+done <<< "$backend_names"

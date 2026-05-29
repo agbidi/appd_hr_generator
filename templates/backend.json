@@ -16,11 +16,11 @@
   },
   "evalCriterias": {
     "criticalCriteria": {
-      "conditionAggregationType": "ANY",
-      "conditionExpression": null,
+      "conditionAggregationType": "CUSTOM",
+      "conditionExpression": "A AND B OR C AND D",
       "conditions": [
         {
-          "name": "ART is high",
+          "name": "Response Time is high",
           "shortName": "A",
           "evaluateToTrueOnNoData": false,
           "violationStatusOnNoData": "UNKNOWN",
@@ -32,7 +32,7 @@
             "metricEvalDetail": {
               "metricEvalDetailType": "BASELINE_TYPE",
               "baselineCondition": "GREATER_THAN_BASELINE",
-              "baselineName": "Weekly Trend - Last 3 months",
+              "baselineName": "Default Baseline",
               "compareValue": 3,
               "baselineUnit": "STANDARD_DEVIATIONS"
             },
@@ -42,8 +42,28 @@
           "minimumTriggers": 15
         },
         {
-          "name": "Error Rate is high",
+          "name": "Response Time > 100 ms",
           "shortName": "B",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "VALUE",
+            "metricPath": "Average Response Time (ms)",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 100
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Error Rate is high",
+          "shortName": "C",
           "evaluateToTrueOnNoData": false,
           "violationStatusOnNoData": "HEALTHY",
           "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
@@ -54,9 +74,29 @@
             "metricEvalDetail": {
               "metricEvalDetailType": "BASELINE_TYPE",
               "baselineCondition": "GREATER_THAN_BASELINE",
-              "baselineName": "Weekly Trend - Last 3 months",
+              "baselineName": "Default Baseline",
               "compareValue": 3,
               "baselineUnit": "STANDARD_DEVIATIONS"
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Total Errors > 10",
+          "shortName": "D",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "HEALTHY",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "SUM",
+            "metricPath": "Errors per Minute",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 10
             },
             "inputMetricText": false
           },
@@ -67,11 +107,11 @@
       "evalMatchingCriteria": null
     },
     "warningCriteria": {
-      "conditionAggregationType": "ANY",
-      "conditionExpression": null,
+      "conditionAggregationType": "CUSTOM",
+      "conditionExpression": "A AND B OR C AND D",
       "conditions": [
         {
-          "name": "ART is high",
+          "name": "Response Time is high",
           "shortName": "A",
           "evaluateToTrueOnNoData": false,
           "violationStatusOnNoData": "UNKNOWN",
@@ -83,7 +123,7 @@
             "metricEvalDetail": {
               "metricEvalDetailType": "BASELINE_TYPE",
               "baselineCondition": "GREATER_THAN_BASELINE",
-              "baselineName": "Weekly Trend - Last 3 months",
+              "baselineName": "Default Baseline",
               "compareValue": 2,
               "baselineUnit": "STANDARD_DEVIATIONS"
             },
@@ -93,8 +133,28 @@
           "minimumTriggers": 15
         },
         {
-          "name": "Error Rate is high",
+          "name": "Response Time > 100 ms",
           "shortName": "B",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "VALUE",
+            "metricPath": "Average Response Time (ms)",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 100
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Error Rate is high",
+          "shortName": "C",
           "evaluateToTrueOnNoData": false,
           "violationStatusOnNoData": "HEALTHY",
           "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
@@ -105,9 +165,29 @@
             "metricEvalDetail": {
               "metricEvalDetailType": "BASELINE_TYPE",
               "baselineCondition": "GREATER_THAN_BASELINE",
-              "baselineName": "Weekly Trend - Last 3 months",
+              "baselineName": "Default Baseline",
               "compareValue": 2,
               "baselineUnit": "STANDARD_DEVIATIONS"
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Total Errors > 10",
+          "shortName": "D",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "HEALTHY",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "SUM",
+            "metricPath": "Errors per Minute",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 10
             },
             "inputMetricText": false
           },

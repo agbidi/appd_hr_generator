@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 
-# filename          : appd_backend_healthrule_creator.sh
+# filename          : appd_hr_generator.sh
 # description       : A script that creates AppDynamics health rules for backends via the AppD API.
 # author            : Alexander Agbidinoukoun
 # email             : [aagbidin@cisco.com](mailto:aagbidin@cisco.com)
 # date              : 2026/04/14
 # version           : 0.1
-# usage             : ./Usage: appd_backend_healthrule_creator.sh [-h] [-v] -c config_file
+# usage             : ./appd_hr_generator.sh [-h] [-v] -c config_file
 # notes             :
 #   0.1: first release
 #
 #==============================================================================
 
 set -Euo pipefail
+DEBUG=false
 
 #
 # Prerequisites
@@ -43,7 +44,7 @@ appd_api_user=''
 appd_api_password=''
 appd_api_secret=''
 appd_proxy=''
-application_name=''
+application_regex=''
 template_file=''
 backend_regex=''
 backend_placeholder='__BACKEND_NAME__'
@@ -74,7 +75,7 @@ appd_url
 appd_account
 appd_api_user
 appd_api_password   or appd_api_secret
-application_name
+application_regex
 template_file
 backend_regex
 backend_placeholder   (optional, default: __BACKEND_NAME__)
@@ -126,17 +127,22 @@ info() {
 }
 
 debug() {
-  local msg=$1
-  local date=$(date '+%Y-%m-%d %H:%M:%S')
-  msg "${date}: ${PURPLE}DEBUG:${NOFORMAT} $msg"
-  log "${date}: DEBUG: $msg"
+  if [ "$DEBUG" = true ]; then
+    local msg=$1
+    local date=$(date '+%Y-%m-%d %H:%M:%S')
+    msg "${date}: ${PURPLE}DEBUG:${NOFORMAT} $msg"
+    log "${date}: DEBUG: $msg"
+  fi
 }
 
 parse_params() {
   while :; do
     case "${1-}" in
     -h | --help) usage ;;
-    -v | --verbose) set -x ;;
+    -v | --verbose)
+      set -x
+      DEBUG=true
+      ;;
     --no-color) NO_COLOR=1 ;;
     -c | --config)
       config="${2-}"
@@ -198,24 +204,25 @@ url_encode() {
 }
 
 sanitize_name() {
-  echo "$1" | sed 's/[^A-Za-z0-9._-]/_/g'
+  echo "$1" | sed -E 's/[^A-Za-z0-9._-]/_/g'
 }
 
 render_template() {
   local backend_name="$1"
   local out_file="$2"
+  local escaped_backend_name
 
   cp "$template_file" "$out_file"
-  #sed -i "s|\"name\":\(.*\)${backend_placeholder}\(.*\)|\"name\":\1$(sanitize_name "$backend_name")\2|" "$out_file"
-  sed -i  "s|${backend_placeholder}|${backend_name}|g" "$out_file"
+  # Escape replacement metacharacters so names like "A&B" are rendered correctly.
+  escaped_backend_name=$(printf '%s' "$backend_name" | sed 's/[&|\\]/\\&/g')
+  sed -i "s|${backend_placeholder}|${escaped_backend_name}|g" "$out_file"
 }
 
-get_application_id() {
+get_matching_applications() {
   url="${appd_url}/controller/rest/applications?output=json"
   response=$(my_curl true "$url")
-  app_id=$(jq -r --arg app "$application_name" '.[] | select(.name==$app) | .id' <<<"$response" | head -n 1)
-  [ -z "$app_id" ] && die "Application not found: $application_name"
-  info "Resolved application id: $app_id"
+
+  jq -r --arg re "$application_regex" '.[] | select((.name // "") | test($re)) | [.id, .name] | @tsv' <<<"$response"
 }
 
 get_backends() {
@@ -260,7 +267,7 @@ trap cleanup SIGINT SIGTERM EXIT
 cleanup() {
   trap - SIGINT SIGTERM EXIT
   [ -f "$appd_cookie_path" ] && rm -f "$appd_cookie_path"
-  #[ -d "$tmp_dir" ] && rm -rf "$tmp_dir"
+  [ -d "$tmp_dir" ] && rm -rf "$tmp_dir"
 }
 
 init() {
@@ -271,7 +278,7 @@ init() {
   [ -z "${appd_account-}" ] && die "Missing required config entry: appd_account"
   [ -z "${appd_api_user-}" ] && die "Missing required config entry: appd_api_user"
   [ -z "${appd_api_password-}" ] && [ -z "${appd_api_secret-}" ] && die "Missing required config entry: appd_api_password or appd_api_secret"
-  [ -z "${application_name-}" ] && die "Missing required config entry: application_name"
+  [ -z "${application_regex-}" ] && die "Missing required config entry: application_regex"
   [ -z "${template_file-}" ] && die "Missing required config entry: template_file"
   [ -z "${backend_regex-}" ] && die "Missing required config entry: backend_regex"
 
@@ -283,7 +290,7 @@ init() {
 
   info "Running AppDynamics Backend Health Rule Creator"
   info "Using AppDynamics URL: ${appd_url}"
-  info "Using application name: ${application_name}"
+  info "Using application regex: ${application_regex}"
   info "Using backend regex: ${backend_regex}"
   info "Using template file: ${template_file}"
   info "Using placeholder: ${backend_placeholder}"
@@ -306,43 +313,55 @@ init() {
 #
 
 init
-get_application_id
 
-backends_json="$tmp_dir/backends.json"
-get_backends > "$backends_json"
-
-backend_names=$(jq -r --arg re "$backend_regex" '.[] | select(.name | test($re)) | .name' "$backends_json")
-
-if [ -z "$backend_names" ]; then
-  warn "No backends matched regex: $backend_regex"
+matching_apps=$(get_matching_applications)
+if [ -z "$matching_apps" ]; then
+  warn "No applications matched regex: $application_regex"
   exit 0
 fi
 
-while IFS= read -r backend_name; do
-  [ -z "$backend_name" ] && continue
+while IFS=$'\t' read -r matched_app_id matched_app_name; do
+  [ -z "$matched_app_id" ] && continue
+  app_id="$matched_app_id"
 
-  rule_payload="$tmp_dir/$(sanitize_name "$backend_name").json"
-  render_template "$backend_name" "$rule_payload"
+  info "Processing application: $matched_app_name (id=$app_id)"
 
-  rule_name=$(jq -r '.name // empty' "$rule_payload")
-  [ -z "$rule_name" ] && die "Template must contain a health rule name"
+  backends_json="$tmp_dir/backends_$(sanitize_name "$matched_app_name")_${app_id}.json"
+  get_backends > "$backends_json"
 
-  info "Processing backend: $backend_name"
+  backend_names=$(jq -r --arg re "$backend_regex" '.[] | select(.name | test($re)) | .name' "$backends_json")
 
-  if [ "$dry_run" = "true" ]; then
-    info "[DRY-RUN] Would create health rule for backend: $backend_name"
-    debug "$(cat "$rule_payload")"
+  if [ -z "$backend_names" ]; then
+    warn "No backends matched regex: $backend_regex for application: $matched_app_name"
     continue
   fi
 
-  if [ "$replace_existing" = "true" ]; then
-    existing_id=$(find_existing_health_rule_id "$rule_name")
-    if [ ! -z "$existing_id" ]; then
-      info "Health rule already exists, deleting first: $rule_name ($existing_id)"
-      delete_health_rule "$existing_id"
+  while IFS= read -r backend_name; do
+    [ -z "$backend_name" ] && continue
+
+    rule_payload="$tmp_dir/$(sanitize_name "$matched_app_name")_$(sanitize_name "$backend_name").json"
+    render_template "$backend_name" "$rule_payload"
+
+    rule_name=$(jq -r '.name // empty' "$rule_payload")
+    [ -z "$rule_name" ] && die "Template must contain a health rule name"
+
+    info "Processing backend: $backend_name (application: $matched_app_name)"
+
+    if [ "$dry_run" = "true" ]; then
+      info "[DRY-RUN] Would create health rule for backend: $backend_name (application: $matched_app_name)"
+      debug "$(cat "$rule_payload")"
+      continue
     fi
-  fi
 
-  create_health_rule "$rule_payload" "$rule_name"
+    if [ "$replace_existing" = "true" ]; then
+      existing_id=$(find_existing_health_rule_id "$rule_name")
+      if [ ! -z "$existing_id" ]; then
+        info "Health rule already exists, deleting first: $rule_name ($existing_id)"
+        delete_health_rule "$existing_id"
+      fi
+    fi
 
-done <<< "$backend_names"
+    create_health_rule "$rule_payload" "$rule_name"
+
+  done <<< "$backend_names"
+done <<< "$matching_apps"

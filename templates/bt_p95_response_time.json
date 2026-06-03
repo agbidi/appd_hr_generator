@@ -1,0 +1,76 @@
+{
+  "name": "BT P95 Response Time is too high",
+  "enabled": true,
+  "useDataFromLastNMinutes": 30,
+  "waitTimeAfterViolation": 30,
+  "splitEventsByMetrics": false,
+  "scheduleName": "Always",
+  "affects": {
+    "affectedEntityType": "BUSINESS_TRANSACTION_PERFORMANCE",
+    "affectedBusinessTransactions": {
+      "businessTransactionScope": "ALL_BUSINESS_TRANSACTIONS"
+    }
+  },
+  "evalCriterias": {
+    "criticalCriteria": {
+      "conditionAggregationType": "ALL",
+      "conditionExpression": null,
+      "conditions": [
+        {
+          "name": "P95 Response Time",
+          "shortName": "A",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "VALUE",
+            "metricPath": "95th Percentile Response Time (ms)",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 1000
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        }
+      ],
+      "evalMatchingCriteria": {
+        "matchType": "AVERAGE",
+        "value": null
+      }
+    },
+    "warningCriteria": {
+      "conditionAggregationType": "ALL",
+      "conditionExpression": null,
+      "conditions": [
+        {
+          "name": "P95 Response Time",
+          "shortName": "A",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "VALUE",
+            "metricPath": "95th Percentile Response Time (ms)",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 500
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        }
+      ],
+      "evalMatchingCriteria": {
+        "matchType": "AVERAGE",
+        "value": null
+      }
+    }
+  }
+}

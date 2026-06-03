@@ -38,6 +38,8 @@ appd_cookie_path=.appd_cookie
 x_csrf_token=''
 
 config=''
+mode='default'
+config_dir=''
 appd_url=''
 appd_account=''
 appd_api_user=''
@@ -45,12 +47,13 @@ appd_api_password=''
 appd_api_secret=''
 appd_proxy=''
 application_regex=''
-template_file=''
+template_files_regex=''
 backend_regex=''
 backend_placeholder='__BACKEND_NAME__'
 replace_existing='false'
 dry_run='false'
 app_id=''
+template_files=()
 
 tmp_dir=$(mktemp -d)
 
@@ -60,15 +63,16 @@ tmp_dir=$(mktemp -d)
 
 usage() {
   cat << EOF
-Usage: $(basename "${BASH_SOURCE[0]}") [-h] [-v] -c config_file
+Usage: $(basename "${BASH_SOURCE[0]}") [-h] [-v] -c config_file [-m mode]
 
-Create AppDynamics health rules from a JSON template.
+Create AppDynamics health rules from JSON templates.
 
 Available options:
 
 -h, --help        Print this help and exit
 -v, --verbose     Print script debug info
 -c, --config      Path to config file
+-m, --mode        Execution mode: default (default), backend
 
 Config file parameters:
 appd_url
@@ -76,8 +80,8 @@ appd_account
 appd_api_user
 appd_api_password   or appd_api_secret
 application_regex
-template_file
-backend_regex
+template_files_regex   (regex matched against template file names without extension, e.g. '.*' or 'backend')
+backend_regex          (required only in backend mode)
 backend_placeholder   (optional, default: __BACKEND_NAME__)
 replace_existing      (optional, default: false)
 dry_run               (optional, default: false)
@@ -148,6 +152,10 @@ parse_params() {
       config="${2-}"
       shift
       ;;
+    -m | --mode)
+      mode="${2-}"
+      shift
+      ;;
     -?*) die "Unknown option: $1" ;;
     *) break ;;
     esac
@@ -157,6 +165,10 @@ parse_params() {
   args=("$@")
 
   [ -z "${config-}" ] && warn "Missing required parameter: config" && usage
+  case "$mode" in
+    default|backend) ;;
+    *) die "Invalid mode: $mode (allowed: default, backend)" ;;
+  esac
   return 0
 }
 
@@ -208,14 +220,45 @@ sanitize_name() {
 }
 
 render_template() {
-  local backend_name="$1"
-  local out_file="$2"
+  local template_path="$1"
+  local backend_name="$2"
+  local out_file="$3"
   local escaped_backend_name
 
-  cp "$template_file" "$out_file"
+  cp "$template_path" "$out_file"
   # Escape replacement metacharacters so names like "A&B" are rendered correctly.
   escaped_backend_name=$(printf '%s' "$backend_name" | sed 's/[&|\\]/\\&/g')
   sed -i "s|${backend_placeholder}|${escaped_backend_name}|g" "$out_file"
+}
+
+load_template_files() {
+  local dir_path=''
+  local template_path=''
+  local template_name=''
+  local -a matches=()
+
+  if [ -d "$config_dir/templates" ]; then
+    dir_path="$config_dir/templates"
+  elif [ -d "$script_dir/templates" ]; then
+    dir_path="$script_dir/templates"
+  else
+    die "Templates directory not found. Expected: $config_dir/templates or $script_dir/templates"
+  fi
+
+  shopt -s nullglob
+  matches=("$dir_path"/*.json)
+  shopt -u nullglob
+  [ ${#matches[@]} -eq 0 ] && die "No JSON templates found in directory: $dir_path"
+
+  for template_path in "${matches[@]}"; do
+    template_name=$(basename "$template_path")
+    template_stem="${template_name%.*}"
+    if echo "$template_stem" | grep -Eq "$template_files_regex"; then
+      template_files+=("$template_path")
+    fi
+  done
+
+  [ ${#template_files[@]} -eq 0 ] && die "No templates matched template_files_regex: $template_files_regex"
 }
 
 get_matching_applications() {
@@ -272,27 +315,39 @@ cleanup() {
 
 init() {
   [ ! -r $config ] && die "$config is not readable"
+  config_dir=$(cd "$(dirname "$config")" &>/dev/null && pwd -P)
   . $config
+
+  # Backward compatibility for existing configs using application_name.
+  if [ -z "${application_regex-}" ] && [ ! -z "${application_name-}" ]; then
+    application_regex="^${application_name}$"
+  fi
 
   [ -z "${appd_url-}" ] && die "Missing required config entry: appd_url"
   [ -z "${appd_account-}" ] && die "Missing required config entry: appd_account"
   [ -z "${appd_api_user-}" ] && die "Missing required config entry: appd_api_user"
   [ -z "${appd_api_password-}" ] && [ -z "${appd_api_secret-}" ] && die "Missing required config entry: appd_api_password or appd_api_secret"
   [ -z "${application_regex-}" ] && die "Missing required config entry: application_regex"
-  [ -z "${template_file-}" ] && die "Missing required config entry: template_file"
-  [ -z "${backend_regex-}" ] && die "Missing required config entry: backend_regex"
+  [ -z "${template_files_regex-}" ] && die "Missing required config entry: template_files_regex"
+  if [ "$mode" = "backend" ]; then
+    [ -z "${backend_regex-}" ] && die "Missing required config entry for backend mode: backend_regex"
+  fi
 
   [ -z "${backend_placeholder-}" ] && backend_placeholder="__BACKEND_NAME__"
   [ -z "${replace_existing-}" ] && replace_existing="false"
   [ -z "${dry_run-}" ] && dry_run="false"
 
+  load_template_files
+
   [ ! -z "${appd_proxy-}" ] && appd_proxy="--proxy ${appd_proxy}"
 
   info "Running AppDynamics Backend Health Rule Creator"
   info "Using AppDynamics URL: ${appd_url}"
+  info "Using mode: ${mode}"
   info "Using application regex: ${application_regex}"
-  info "Using backend regex: ${backend_regex}"
-  info "Using template file: ${template_file}"
+  [ "$mode" = "backend" ] && info "Using backend regex: ${backend_regex}"
+  info "Using template_files_regex: ${template_files_regex}"
+  info "Using template files (${#template_files[@]}): ${template_files[*]}"
   info "Using placeholder: ${backend_placeholder}"
   info "Replace existing: ${replace_existing}"
   info "Dry run: ${dry_run}"
@@ -306,6 +361,83 @@ init() {
   fi
 
   return 0
+}
+
+process_rule_payload() {
+  local rule_payload="$1"
+  local context="$2"
+
+  rule_name=$(jq -r '.name // empty' "$rule_payload")
+  [ -z "$rule_name" ] && die "Template must contain a health rule name"
+
+  info "Processing health rule: $rule_name ($context)"
+
+  if [ "$dry_run" = "true" ]; then
+    info "[DRY-RUN] Would create health rule: $rule_name ($context)"
+    debug "$(cat "$rule_payload")"
+    return
+  fi
+
+  if [ "$replace_existing" = "true" ]; then
+    existing_id=$(find_existing_health_rule_id "$rule_name")
+    if [ ! -z "$existing_id" ]; then
+      info "Health rule already exists, deleting first: $rule_name ($existing_id)"
+      delete_health_rule "$existing_id"
+    fi
+  fi
+
+  create_health_rule "$rule_payload" "$rule_name"
+}
+
+apply_templates_default_mode() {
+  local matched_app_name="$1"
+  local template_path=''
+  local template_name=''
+  local template_name_no_ext=''
+  local rule_payload=''
+
+  for template_path in "${template_files[@]}"; do
+    template_name=$(basename "$template_path")
+    template_name_no_ext="${template_name%.*}"
+    rule_payload="$tmp_dir/$(sanitize_name "$matched_app_name")_$(sanitize_name "$template_name_no_ext").json"
+
+    # Default mode does not target backends; keep placeholder literal if present.
+    cp "$template_path" "$rule_payload"
+    process_rule_payload "$rule_payload" "application: $matched_app_name, template: $template_name, mode: default"
+  done
+}
+
+apply_templates_backend_mode() {
+  local matched_app_name="$1"
+  local backends_json=''
+  local backend_names=''
+  local backend_name=''
+  local template_path=''
+  local template_name=''
+  local template_name_no_ext=''
+  local rule_payload=''
+
+  backends_json="$tmp_dir/backends_$(sanitize_name "$matched_app_name")_${app_id}.json"
+  get_backends > "$backends_json"
+
+  backend_names=$(jq -r --arg re "$backend_regex" '.[] | select(.name | test($re)) | .name' "$backends_json")
+
+  if [ -z "$backend_names" ]; then
+    warn "No backends matched regex: $backend_regex for application: $matched_app_name"
+    return
+  fi
+
+  while IFS= read -r backend_name; do
+    [ -z "$backend_name" ] && continue
+
+    for template_path in "${template_files[@]}"; do
+      template_name=$(basename "$template_path")
+      template_name_no_ext="${template_name%.*}"
+      rule_payload="$tmp_dir/$(sanitize_name "$matched_app_name")_$(sanitize_name "$backend_name")_$(sanitize_name "$template_name_no_ext").json"
+      render_template "$template_path" "$backend_name" "$rule_payload"
+      process_rule_payload "$rule_payload" "application: $matched_app_name, backend: $backend_name, template: $template_name, mode: backend"
+    done
+  done <<< "$backend_names"
 }
 
 #
@@ -326,42 +458,9 @@ while IFS=$'\t' read -r matched_app_id matched_app_name; do
 
   info "Processing application: $matched_app_name (id=$app_id)"
 
-  backends_json="$tmp_dir/backends_$(sanitize_name "$matched_app_name")_${app_id}.json"
-  get_backends > "$backends_json"
-
-  backend_names=$(jq -r --arg re "$backend_regex" '.[] | select(.name | test($re)) | .name' "$backends_json")
-
-  if [ -z "$backend_names" ]; then
-    warn "No backends matched regex: $backend_regex for application: $matched_app_name"
-    continue
+  if [ "$mode" = "backend" ]; then
+    apply_templates_backend_mode "$matched_app_name"
+  else
+    apply_templates_default_mode "$matched_app_name"
   fi
-
-  while IFS= read -r backend_name; do
-    [ -z "$backend_name" ] && continue
-
-    rule_payload="$tmp_dir/$(sanitize_name "$matched_app_name")_$(sanitize_name "$backend_name").json"
-    render_template "$backend_name" "$rule_payload"
-
-    rule_name=$(jq -r '.name // empty' "$rule_payload")
-    [ -z "$rule_name" ] && die "Template must contain a health rule name"
-
-    info "Processing backend: $backend_name (application: $matched_app_name)"
-
-    if [ "$dry_run" = "true" ]; then
-      info "[DRY-RUN] Would create health rule for backend: $backend_name (application: $matched_app_name)"
-      debug "$(cat "$rule_payload")"
-      continue
-    fi
-
-    if [ "$replace_existing" = "true" ]; then
-      existing_id=$(find_existing_health_rule_id "$rule_name")
-      if [ ! -z "$existing_id" ]; then
-        info "Health rule already exists, deleting first: $rule_name ($existing_id)"
-        delete_health_rule "$existing_id"
-      fi
-    fi
-
-    create_health_rule "$rule_payload" "$rule_name"
-
-  done <<< "$backend_names"
 done <<< "$matching_apps"

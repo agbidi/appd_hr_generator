@@ -1,0 +1,136 @@
+{
+  "name": "BT Error Rate is too high",
+  "enabled": true,
+  "useDataFromLastNMinutes": 30,
+  "waitTimeAfterViolation": 30,
+  "splitEventsByMetrics": false,
+  "scheduleName": "Always",
+  "affects": {
+    "affectedEntityType": "BUSINESS_TRANSACTION_PERFORMANCE",
+    "affectedBusinessTransactions": {
+      "businessTransactionScope": "ALL_BUSINESS_TRANSACTIONS"
+    }
+  },
+  "evalCriterias": {
+    "criticalCriteria": {
+      "conditionAggregationType": "ALL",
+      "conditionExpression": null,
+      "conditions": [
+        {
+          "name": "Calls > 10",
+          "shortName": "A",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "SUM",
+            "metricPath": "Calls per Minute",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 10
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Error Rate is high",
+          "shortName": "B",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "HEALTHY",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "METRIC_EXPRESSION",
+            "metricExpression": "{e}/{c}*100",
+            "metricExpressionVariables": [
+              {
+                "variableName": "e",
+                "metricAggregateFunction": "SUM",
+                "metricPath": "Errors per Minute"
+              },
+              {
+                "variableName": "c",
+                "metricAggregateFunction": "SUM",
+                "metricPath": "Calls per Minute"
+              }
+            ],
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 20
+            }
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        }
+      ],
+      "evalMatchingCriteria": {
+        "matchType": "AVERAGE",
+        "value": null
+      }
+    },
+    "warningCriteria": {
+      "conditionAggregationType": "ALL",
+      "conditionExpression": null,
+      "conditions": [
+        {
+          "name": "Calls > 10",
+          "shortName": "A",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "UNKNOWN",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "SINGLE_METRIC",
+            "metricAggregateFunction": "SUM",
+            "metricPath": "Calls per Minute",
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 10
+            },
+            "inputMetricText": false
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        },
+        {
+          "name": "Error Rate is high",
+          "shortName": "B",
+          "evaluateToTrueOnNoData": false,
+          "violationStatusOnNoData": "HEALTHY",
+          "wildcardMetricMatchType": "DEFAULT_ALL_METRIC_PATH",
+          "evalDetail": {
+            "evalDetailType": "METRIC_EXPRESSION",
+            "metricExpression": "{e}/{c}*100",
+            "metricExpressionVariables": [
+              {
+                "variableName": "e",
+                "metricAggregateFunction": "SUM",
+                "metricPath": "Errors per Minute"
+              },
+              {
+                "variableName": "c",
+                "metricAggregateFunction": "SUM",
+                "metricPath": "Calls per Minute"
+              }
+            ],
+            "metricEvalDetail": {
+              "metricEvalDetailType": "SPECIFIC_TYPE",
+              "compareCondition": "GREATER_THAN_SPECIFIC_VALUE",
+              "compareValue": 10
+            }
+          },
+          "triggerEnabled": false,
+          "minimumTriggers": 15
+        }
+      ],
+      "evalMatchingCriteria": {
+        "matchType": "AVERAGE",
+        "value": null
+      }
+    }
+  }
+}
